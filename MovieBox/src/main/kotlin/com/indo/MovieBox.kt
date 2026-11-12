@@ -142,6 +142,9 @@ class MovieBox : MainAPI() {
     }
 
     private fun toSearchResponseFromSubject(s: Map<String, Any?>): SearchResponse? {
+        // Saring konten dewasa di satu pintu untuk beranda dan pencarian
+        if (isAdultSubject(s)) return null
+
         val path = s["detailPath"]?.toString()?.ifBlank { null } ?: return null
         val title = s["title"]?.toString()?.ifBlank { null } ?: return null
         val subjectType = toInt(s["subjectType"])
