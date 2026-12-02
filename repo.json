@@ -3,6 +3,6 @@
     "description": "Kumpulan CloudStream 3 extensions untuk situs streaming Indonesia",
     "manifestVersion": 1,
     "pluginLists": [
-        "https://garissudut90.github.io/cs-mov/plugins.json"
+        "https://gsdt90.github.io/cs-mov/plugins.json"
     ]
 }
