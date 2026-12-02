@@ -10,7 +10,7 @@
   <p align="center">
     CloudStream 3 Extensions untuk Situs Streaming Indonesia
     <br />
-    https://garissudut90.github.io/cs-mov/repo.json
+    https://gsdt90.github.io/cs-mov/repo.json
   </p>
 
   <p align="center">
