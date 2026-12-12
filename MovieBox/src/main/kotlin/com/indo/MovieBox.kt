@@ -180,7 +180,7 @@ class MovieBox : MainAPI() {
     )
 
     private val tmdbCache = mutableMapOf<String, TmdbInfo>() // hanya hasil yang berhasil
-    private val tmdbDebug = true // ubah ke true untuk melihat log TMDB di deskripsi film
+    private val tmdbDebug = false // ubah ke true untuk melihat log TMDB di deskripsi film
 
     private val stopWords = setOf("the", "a", "an", "of", "and", "dan")
 
