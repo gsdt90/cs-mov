@@ -196,7 +196,7 @@ class MovieBox : MainAPI() {
         val base = cleanTitle(t)
         val noSeries = base
             .replace(Regex("(?i)[:\\-]?\\s*the series\\b"), "")
-            .replace(Regex("(?i)\\b(season\\s*\\d+|s\\d+|ss\\d+)\\b"
+            .replace(Regex("(?i)\\b(season\\s*\\d+|s\\d+|ss\\d+)\\b"), "")
             .replace(Regex("(?i)\\bseries\\b"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
