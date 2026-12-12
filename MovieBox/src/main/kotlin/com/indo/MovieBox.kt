@@ -115,15 +115,15 @@ class MovieBox : MainAPI() {
         is String -> v.toIntOrNull()
         else -> null
     }
-    
+
     private val blockedGenres = setOf(
-    "adult", "erotic", "erotica", "18+", "sex", "porn", "hentai"
+        "adult", "erotic", "erotica", "18+", "sex", "porn", "hentai"
     )
-    
+
     private val blockedTitleRegex = Regex(
         "(?i)(?<!\\w)(18\\+|xxx|erotic|erotica|porn|bokep)(?!\\w)"
     )
-    
+
     private fun isAdultSubject(s: Map<*, *>): Boolean {
         val genres = s["genre"]?.toString()
             ?.split(",")
@@ -132,6 +132,29 @@ class MovieBox : MainAPI() {
         if (genres.any { it in blockedGenres }) return true
         val title = s["title"]?.toString().orEmpty()
         return blockedTitleRegex.containsMatchIn(title)
+    }
+
+    // BARU: membaca daftar pemeran dari respons detail.
+    // Mencoba beberapa nama field yang umum, di data maupun di subject.
+    private fun parseActors(vararg sources: Map<*, *>?): List<ActorData> {
+        val raw = sources.firstNotNullOfOrNull { src ->
+            listOf("stars", "staffList", "cast").firstNotNullOfOrNull { key ->
+                (src?.get(key) as? List<*>)?.takeIf { it.isNotEmpty() }
+            }
+        } ?: return emptyList()
+
+        return raw
+            .mapNotNull { it as? Map<*, *> }
+            .mapNotNull { s ->
+                val actorName = s["name"]?.toString()?.takeIf { it.isNotBlank() }
+                    ?: return@mapNotNull null
+                val image = (s["avatarUrl"] ?: s["avatar"] ?: s["image"])
+                    ?.toString()?.takeIf { it.isNotBlank() }
+                val role = (s["character"] ?: s["role"])
+                    ?.toString()?.takeIf { it.isNotBlank() }
+                ActorData(Actor(actorName, image), roleString = role)
+            }
+            .distinctBy { it.actor.name }
     }
 
     private fun toSubjectList(raw: String): List<Map<String, Any?>> {
@@ -242,6 +265,9 @@ class MovieBox : MainAPI() {
         val year = subject["releaseDate"]?.toString()?.take(4)?.toIntOrNull()
         val dubs = (subject["dubs"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
 
+        // BARU: daftar pemeran
+        val actorList = parseActors(data, subject)
+
         val seasons = (resource?.get("seasons") as? List<*>)
             ?.mapNotNull { it as? Map<*, *> }
             .orEmpty()
@@ -280,6 +306,7 @@ class MovieBox : MainAPI() {
                 this.tags = tags
                 this.year = year
                 this.score = Score.from10(imdbRating)
+                this.actors = actorList // BARU
             }
         }
 
@@ -293,6 +320,7 @@ class MovieBox : MainAPI() {
             this.tags = tags
             this.year = year
             this.score = Score.from10(imdbRating)
+            this.actors = actorList // BARU
         }
     }
 
