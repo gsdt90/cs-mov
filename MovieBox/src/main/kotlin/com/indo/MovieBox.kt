@@ -580,7 +580,8 @@ class MovieBox : MainAPI() {
         val finalPoster = tmdb?.poster ?: poster
         val finalBackdrop = tmdb?.backdrop
         val basePlot = plot?.takeIf { it.isNotBlank() } ?: tmdb?.overview
-        val finalPlot = if (tmdbDebug) "$basePlot\n\n[DEBUG TMDB]\n${dbg.joinToString("\n")}" else basePlotval finalActors = actorList.ifEmpty {
+        val finalPlot = if (tmdbDebug) "$basePlot\n\n[DEBUG TMDB]\n${dbg.joinToString("\n")}" else basePlot
+        val finalActors = actorList.ifEmpty {
             if (tmdb != null) tmdbCast(tmdb.id, tmdb.isTv) else emptyList()
         }
         val trailerUrl = if (tmdb != null) tmdbTrailer(tmdb.id, tmdb.isTv) else null
