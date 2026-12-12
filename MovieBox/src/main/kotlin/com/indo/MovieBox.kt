@@ -102,10 +102,14 @@ class MovieBox : MainAPI() {
         return url.substringBefore("?").substringAfterLast("/")
     }
 
-    private fun toTvType(subjectType: Int?): TvType = when (subjectType) {
-        2 -> TvType.Anime
-        3 -> TvType.TvSeries
-        else -> TvType.Movie
+    // subjectType MovieBox: 1 = film, 2 = serial TV (3 tetap dianggap serial).
+    // Anime hanya kalau genrenya memang memuat "anime".
+    private fun toTvType(subjectType: Int?, genre: String? = null): TvType {
+        val isAnime = genre?.contains("anime", ignoreCase = true) == true
+        return when (subjectType) {
+            2, 3 -> if (isAnime) TvType.Anime else TvType.TvSeries
+            else -> TvType.Movie
+        }
     }
 
     private fun toInt(v: Any?): Int? = when (v) {
@@ -181,8 +185,12 @@ class MovieBox : MainAPI() {
 
     private val tmdbCache = mutableMapOf<String, TmdbInfo?>()
 
+    // Buang awalan "(Sulih suara)", akhiran musim "S1-S2", "Season 1-2", "Eps 1-12", dan tanda kurung
     private fun cleanTitle(t: String) = t
         .replace(Regex("\\s*[\\(\\[][^)\\]]*[)\\]]\\s*"), " ")
+        .replace(Regex("(?i)\\b(season|musim|part)\\s*\\d+(\\s*[-–~&,]\\s*\\d+)*\\b"), " ")
+        .replace(Regex("(?i)\\bs\\d{1,2}(\\s*[-–~&,]\\s*s?\\d{1,2})*\\b"), " ")
+        .replace(Regex("(?i)\\b(eps?|episode)\\s*\\d+(\\s*[-–~]\\s*\\d+)?\\b"), " ")
         .replace(Regex("\\s+"), " ")
         .trim()
 
@@ -196,7 +204,7 @@ class MovieBox : MainAPI() {
         val base = cleanTitle(t)
         val noSeries = base
             .replace(Regex("(?i)[:\\-]?\\s*the series\\b"), "")
-            .replace(Regex("(?i)\\b(season\\s*\\d+|s\\d+|ss\\d+)\\b"), "")
+            .replace(Regex("(?i)\\bseason\\s*\\d+\\b"), "")
             .replace(Regex("(?i)\\bseries\\b"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
@@ -382,7 +390,7 @@ class MovieBox : MainAPI() {
         val path = s["detailPath"]?.toString()?.ifBlank { null } ?: return null
         val title = s["title"]?.toString()?.ifBlank { null } ?: return null
         val subjectType = toInt(s["subjectType"])
-        val tvType = toTvType(subjectType)
+        val tvType = toTvType(subjectType, s["genre"]?.toString())
         val cover = (s["cover"] as? Map<*, *>)?.get("url")?.toString()
         val imdbRating = s["imdbRatingValue"]?.toString()?.toDoubleOrNull()
 
@@ -468,7 +476,7 @@ class MovieBox : MainAPI() {
 
         val title = subject["title"]?.toString() ?: throw ErrorLoadingException("Title not found")
         val subjectId = subject["subjectId"]?.toString().orEmpty()
-        val tvType = toTvType(toInt(subject["subjectType"]))
+        val tvType = toTvType(toInt(subject["subjectType"]), subject["genre"]?.toString())
         val imdbRating = subject["imdbRatingValue"]?.toString()?.toDoubleOrNull()
         val plot = subject["description"]?.toString()
         val poster = (subject["cover"] as? Map<*, *>)?.get("url")?.toString()
@@ -485,7 +493,7 @@ class MovieBox : MainAPI() {
         val isSeriesLike = seasons.isNotEmpty() && (toInt(seasons.first()["maxEp"]) ?: 0) > 1
 
         // TMDB: poster, backdrop, sinopsis cadangan, pemeran cadangan, trailer
-        val tmdb = tmdbFind(title, year, isSeriesLike)
+        val tmdb = tmdbFind(title, year, isSeriesLike || tvType != TvType.Movie)
         val finalPoster = tmdb?.poster ?: poster
         val finalBackdrop = tmdb?.backdrop
         val finalPlot = plot?.takeIf { it.isNotBlank() } ?: tmdb?.overview
@@ -530,7 +538,8 @@ class MovieBox : MainAPI() {
                 }
             }
 
-            return newTvSeriesLoadResponse(title, url, tvType, episodes) {
+            val seriesType = if (tvType == TvType.Anime) TvType.Anime else TvType.TvSeries
+            return newTvSeriesLoadResponse(title, url, seriesType, episodes) {
                 this.posterUrl = finalPoster
                 this.backgroundPosterUrl = finalBackdrop
                 this.plot = finalPlot
