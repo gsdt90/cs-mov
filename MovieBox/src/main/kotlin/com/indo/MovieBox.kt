@@ -1,7 +1,6 @@
 package com.indo
 
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.LoadResponse.Companion.addTrailer
 import com.lagradost.cloudstream3.utils.AppUtils.tryParseJson
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.Qualities
@@ -102,14 +101,10 @@ class MovieBox : MainAPI() {
         return url.substringBefore("?").substringAfterLast("/")
     }
 
-    // subjectType MovieBox: 1 = film, 2 = serial TV (3 tetap dianggap serial).
-    // Anime hanya kalau genrenya memang memuat "anime".
-    private fun toTvType(subjectType: Int?, genre: String? = null): TvType {
-        val isAnime = genre?.contains("anime", ignoreCase = true) == true
-        return when (subjectType) {
-            2, 3 -> if (isAnime) TvType.Anime else TvType.TvSeries
-            else -> TvType.Movie
-        }
+    private fun toTvType(subjectType: Int?): TvType = when (subjectType) {
+        2 -> TvType.Anime
+        3 -> TvType.TvSeries
+        else -> TvType.Movie
     }
 
     private fun toInt(v: Any?): Int? = when (v) {
@@ -121,7 +116,6 @@ class MovieBox : MainAPI() {
         else -> null
     }
 
-    // ===== Filter konten dewasa =====
     private val blockedGenres = setOf(
         "adult", "erotic", "erotica", "18+", "sex", "porn", "hentai"
     )
@@ -140,7 +134,8 @@ class MovieBox : MainAPI() {
         return blockedTitleRegex.containsMatchIn(title)
     }
 
-    // ===== Pemeran dari MovieBox =====
+    // BARU: membaca daftar pemeran dari respons detail.
+    // Mencoba beberapa nama field yang umum, di data maupun di subject.
     private fun parseActors(vararg sources: Map<*, *>?): List<ActorData> {
         val raw = sources.firstNotNullOfOrNull { src ->
             listOf("stars", "staffList", "cast").firstNotNullOfOrNull { key ->
@@ -162,8 +157,8 @@ class MovieBox : MainAPI() {
             .distinctBy { it.actor.name }
     }
 
-    // ===== TMDB: poster, backdrop, sinopsis, pemeran, episode, trailer =====
-    private val tmdbKey = "bc59de3222af3265a193c3102629ec69"
+        // ===== TMDB =====
+        private val tmdbKey = "bc59de3222af3265a193c3102629ec69"
     private val tmdbApi = "https://api.themoviedb.org/3"
     private val tmdbImg = "https://image.tmdb.org/t/p"
 
@@ -183,13 +178,10 @@ class MovieBox : MainAPI() {
         val runtime: Int?
     )
 
-    private val tmdbCache = mutableMapOf<String, TmdbInfo>() // hanya hasil yang berhasil
+    private val tmdbCache = mutableMapOf<String, TmdbInfo?>()
 
     private fun cleanTitle(t: String) = t
         .replace(Regex("\\s*[\\(\\[][^)\\]]*[)\\]]\\s*"), " ")
-        .replace(Regex("(?i)\\b(season|musim|part)\\s*\\d+(\\s*[-–~&,]\\s*\\d+)*\\b"), " ")
-        .replace(Regex("(?i)\\bs\\d{1,2}(\\s*[-–~&,]\\s*s?\\d{1,2})*\\b"), " ")
-        .replace(Regex("(?i)\\b(eps?|episode)\\s*\\d+(\\s*[-–~]\\s*\\d+)?\\b"), " ")
         .replace(Regex("\\s+"), " ")
         .trim()
 
@@ -198,44 +190,17 @@ class MovieBox : MainAPI() {
         .replace(Regex("\\s+"), " ")
         .trim()
 
-    // Varian judul. Urutan pertama = judul lengkap (paling dipercaya).
+    // Beberapa varian judul: lengkap, tanpa "The Series"/"Season", dan sebelum tanda ":"
     private fun titleVariants(t: String): List<String> {
         val base = cleanTitle(t)
         val noSeries = base
             .replace(Regex("(?i)[:\\-]?\\s*the series\\b"), "")
-            .replace(Regex("(?i)\\bseason\\s*\\d+\\b"), "")
+            .replace(Regex("(?i)\\b(season\\s*\\d+|s\\d+|ss\\d+)\\b"), "")
             .replace(Regex("(?i)\\bseries\\b"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
         val beforeColon = base.substringBefore(":").trim()
         return listOf(base, noSeries, beforeColon).filter { it.length >= 2 }.distinct()
-    }
-
-    private val articles = setOf("the", "a", "an")
-
-    private fun looseTokens(s: String): List<String> =
-        normalize(s).split(" ").filter { it.isNotBlank() && it !in articles }
-
-    // Skor kecocokan judul: 0 = tidak cocok
-    private fun titleScore(candidate: String, variants: List<String>): Double {
-        val c = looseTokens(candidate)
-        if (c.isEmpty()) return 0.0
-        var best = 0.0
-        variants.forEachIndexed { i, v ->
-            val vt = looseTokens(v)
-            if (vt.isEmpty()) return@forEachIndexed
-            val s = when {
-                vt == c -> if (i == 0) 3.0 else 2.5
-                vt.size >= 2 && c.size >= 2 -> {
-                    val small = if (vt.size <= c.size) vt else c
-                    val big = if (vt.size <= c.size) c else vt
-                    if (big.containsAll(small) && small.size.toDouble() / big.size >= 0.75) 1.0 else 0.0
-                }
-                else -> 0.0
-            }
-            if (s > best) best = s
-        }
-        return best
     }
 
     private suspend fun tmdbSearch(
@@ -261,63 +226,45 @@ class MovieBox : MainAPI() {
 
     private suspend fun tmdbFind(title: String, year: Int?, preferTv: Boolean): TmdbInfo? {
         if (tmdbKey.isBlank() || tmdbKey.startsWith("ISI_")) return null
-        val cacheKey = "$preferTv|${normalize(cleanTitle(title))}|$year"
-        tmdbCache[cacheKey]?.let { return it }
+        val cacheKey = "$preferTv|${cleanTitle(title)}|$year"
+        if (tmdbCache.containsKey(cacheKey)) return tmdbCache[cacheKey]
 
         val variants = titleVariants(title)
+        val variantsN = variants.map { normalize(it) }
         val kinds = if (preferTv) listOf("tv", "movie") else listOf("movie", "tv")
-        var bestScore = 0.0
-        var best: Pair<String, Map<*, *>>? = null
+        var info: TmdbInfo? = null
 
-        for (kind in kinds) {
-            val seen = HashSet<Int>()
+        search@ for (kind in kinds) {
             for (q in variants) {
-                val results = tmdbSearch(kind, q, null) +
-                    (if (year != null) tmdbSearch(kind, q, year) else emptyList())
-                for (r in results) {
-                    val id = toInt(r["id"]) ?: continue
-                    if (!seen.add(id)) continue
-                    val names = listOf("title", "name", "original_title", "original_name")
-                        .mapNotNull { r[it]?.toString() }
-                    val ts = names.maxOfOrNull { titleScore(it, variants) } ?: 0.0
-                    if (ts <= 0.0) continue
-
-                    val ry = (r["release_date"] ?: r["first_air_date"])
-                        ?.toString()?.take(4)?.toIntOrNull()
-                    val yearBonus = when {
-                        year == null || ry == null -> 0.0
-                        ry == year -> 0.4
-                        kotlin.math.abs(ry - year) == 1 -> 0.2
-                        else -> -0.15
-                    }
-                    val typeBonus = if ((kind == "tv") == preferTv) 0.8 else 0.0
-                    val pop = ((r["popularity"] as? Number)?.toDouble() ?: 0.0)
-                        .coerceAtMost(100.0) / 1000.0
-                    val score = ts + yearBonus + typeBonus + pop
-                    if (score > bestScore) {
-                        bestScore = score
-                        best = kind to r
-                    }
+                for (y in listOf(year, null).distinct()) {
+                    val best = tmdbSearch(kind, q, y).firstOrNull { r ->
+                        val names = listOf("title", "name", "original_title", "original_name")
+                            .mapNotNull { r[it]?.toString() }
+                            .map { normalize(it) }
+                        names.any { n ->
+                            variantsN.any { v ->
+                                n == v || (v.length >= 5 && n.length >= 5 &&
+                                    (n.contains(v) || v.contains(n)))
+                            }
+                        }
+                    } ?: continue
+                    val id = toInt(best["id"]) ?: continue
+                    info = TmdbInfo(
+                        id = id,
+                        isTv = kind == "tv",
+                        title = (best["title"] ?: best["name"])?.toString(),
+                        overview = best["overview"]?.toString()?.takeIf { it.isNotBlank() },
+                        poster = (best["poster_path"] as? String)?.let { "$tmdbImg/w500$it" },
+                        backdrop = (best["backdrop_path"] as? String)?.let { "$tmdbImg/w1280$it" }
+                    )
+                    break@search
                 }
             }
-            if (bestScore >= 3.6) break // sudah sangat cocok
         }
-
-        val chosen = best ?: return null
-        val (kind, r) = chosen
-        val id = toInt(r["id"]) ?: return null
-        val info = TmdbInfo(
-            id = id,
-            isTv = kind == "tv",
-            title = (r["title"] ?: r["name"])?.toString(),
-            overview = r["overview"]?.toString()?.takeIf { it.isNotBlank() },
-            poster = (r["poster_path"] as? String)?.let { "$tmdbImg/w500$it" },
-            backdrop = (r["backdrop_path"] as? String)?.let { "$tmdbImg/w1280$it" }
-        )
         tmdbCache[cacheKey] = info
         return info
     }
-    
+
     private suspend fun tmdbCast(id: Int, isTv: Boolean): List<ActorData> {
         return try {
             val raw = app.get(
@@ -337,11 +284,11 @@ class MovieBox : MainAPI() {
         }
     }
 
-    private suspend fun tmdbSeasonRaw(tvId: Int, season: Int, lang: String): Map<Int, TmdbEp> {
+    private suspend fun tmdbSeason(tvId: Int, season: Int): Map<Int, TmdbEp> {
         return try {
             val raw = app.get(
                 "$tmdbApi/tv/$tvId/season/$season",
-                params = mapOf("api_key" to tmdbKey, "language" to lang)
+                params = mapOf("api_key" to tmdbKey, "language" to "id-ID")
             ).text
             val eps = tryParseJson<Map<String, Any?>>(raw)?.get("episodes") as? List<*>
             eps.orEmpty().mapNotNull { e ->
@@ -358,86 +305,7 @@ class MovieBox : MainAPI() {
             emptyMap()
         }
     }
-
-    // Bahasa Indonesia dulu; kalau gambar atau nama kosong, lengkapi dari bahasa Inggris
-    private suspend fun tmdbSeason(tvId: Int, season: Int): Map<Int, TmdbEp> {
-        val idMap = tmdbSeasonRaw(tvId, season, "id-ID")
-        val incomplete = idMap.isEmpty() || idMap.values.any { it.still == null || it.name == null }
-        if (!incomplete) return idMap
-        val enMap = tmdbSeasonRaw(tvId, season, "en-US")
-        if (enMap.isEmpty()) return idMap
-        return (idMap.keys + enMap.keys).associateWith { k ->
-            val a = idMap[k]
-            val b = enMap[k]
-            TmdbEp(
-                name = a?.name ?: b?.name,
-                still = a?.still ?: b?.still,
-                overview = a?.overview ?: b?.overview,
-                runtime = a?.runtime ?: b?.runtime
-            )
-        }
-    }
-
-    // Trailer: video YouTube resmi dari TMDB
-    private suspend fun tmdbTrailer(id: Int, isTv: Boolean): String? {
-        return try {
-            val raw = app.get(
-                "$tmdbApi/${if (isTv) "tv" else "movie"}/$id/videos",
-                params = mapOf("api_key" to tmdbKey)
-            ).text
-            val list = (tryParseJson<Map<String, Any?>>(raw)?.get("results") as? List<*>)
-                ?.mapNotNull { it as? Map<*, *> }
-                .orEmpty()
-                .filter { it["site"] == "YouTube" && !it["key"]?.toString().isNullOrBlank() }
-            val pick = list.firstOrNull { it["type"] == "Trailer" && it["official"] == true }
-                ?: list.firstOrNull { it["type"] == "Trailer" }
-                ?: list.firstOrNull { it["type"] == "Teaser" }
-            pick?.get("key")?.toString()?.let { "https://www.youtube.com/watch?v=$it" }
-        } catch (_: Exception) {
-            null
-        }
-    }
     // ===== akhir TMDB =====
-
-    // ===== Rekomendasi: hanya dari MovieBox =====
-    private suspend fun apiRecommendations(subjectId: String, selfPath: String): List<SearchResponse> {
-        if (subjectId.isBlank()) return emptyList()
-        return try {
-            val raw = apiGetWithToken(
-                "/wefeed-h5api-bff/subject/detail-rec?subjectId=$subjectId&page=1&perPage=12"
-            )
-            val data = tryParseJson<Map<String, Any?>>(raw)?.get("data") as? Map<*, *>
-            val items = (data?.get("items") ?: data?.get("subjectList")) as? List<*>
-            items.orEmpty()
-                .mapNotNull { it as? Map<String, Any?> }
-                .mapNotNull { toSearchResponseFromSubject(it) }
-                .filter { !it.url.contains(selfPath) }
-                .distinctBy { it.url }
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
-
-    // Cadangan: kalau data detail MovieBox sendiri memuat daftar rekomendasi
-    private fun recsFromDetail(data: Map<*, *>, subject: Map<*, *>, selfPath: String): List<SearchResponse> {
-        for (src in listOf(data, subject)) {
-            for (key in listOf("recommend", "recommends", "recommendList", "relatedList", "similar", "relate")) {
-                val v = src[key]
-                val raw = when (v) {
-                    is List<*> -> v
-                    is Map<*, *> -> (v["subjectList"] ?: v["items"] ?: v["list"]) as? List<*>
-                    else -> null
-                } ?: continue
-                val res = raw.mapNotNull { it as? Map<String, Any?> }
-                    .mapNotNull { toSearchResponseFromSubject(it) }
-                    .filter { !it.url.contains(selfPath) }
-                    .distinctBy { it.url }
-                if (res.isNotEmpty()) return res
-            }
-        }
-        return emptyList()
-    }
-    // ===== akhir rekomendasi =====
 
     private fun toSubjectList(raw: String): List<Map<String, Any?>> {
         val root = tryParseJson<Map<String, Any?>>(raw) ?: return emptyList()
@@ -447,13 +315,13 @@ class MovieBox : MainAPI() {
     }
 
     private fun toSearchResponseFromSubject(s: Map<String, Any?>): SearchResponse? {
-        // Saring konten dewasa di satu pintu untuk beranda, pencarian, dan rekomendasi
+        // Saring konten dewasa di satu pintu untuk beranda dan pencarian
         if (isAdultSubject(s)) return null
 
         val path = s["detailPath"]?.toString()?.ifBlank { null } ?: return null
         val title = s["title"]?.toString()?.ifBlank { null } ?: return null
         val subjectType = toInt(s["subjectType"])
-        val tvType = toTvType(subjectType, s["genre"]?.toString())
+        val tvType = toTvType(subjectType)
         val cover = (s["cover"] as? Map<*, *>)?.get("url")?.toString()
         val imdbRating = s["imdbRatingValue"]?.toString()?.toDoubleOrNull()
 
@@ -539,7 +407,7 @@ class MovieBox : MainAPI() {
 
         val title = subject["title"]?.toString() ?: throw ErrorLoadingException("Title not found")
         val subjectId = subject["subjectId"]?.toString().orEmpty()
-        val tvType = toTvType(toInt(subject["subjectType"]), subject["genre"]?.toString())
+        val tvType = toTvType(toInt(subject["subjectType"]))
         val imdbRating = subject["imdbRatingValue"]?.toString()?.toDoubleOrNull()
         val plot = subject["description"]?.toString()
         val poster = (subject["cover"] as? Map<*, *>)?.get("url")?.toString()
@@ -547,6 +415,7 @@ class MovieBox : MainAPI() {
         val year = subject["releaseDate"]?.toString()?.take(4)?.toIntOrNull()
         val dubs = (subject["dubs"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
 
+        // BARU: daftar pemeran
         val actorList = parseActors(data, subject)
 
         val seasons = (resource?.get("seasons") as? List<*>)
@@ -555,20 +424,14 @@ class MovieBox : MainAPI() {
 
         val isSeriesLike = seasons.isNotEmpty() && (toInt(seasons.first()["maxEp"]) ?: 0) > 1
 
-        // TMDB: poster, backdrop, sinopsis cadangan, pemeran cadangan, trailer
-        val tmdb = tmdbFind(title, year, isSeriesLike || tvType != TvType.Movie)
+        val tmdb = tmdbFind(title, year, isSeriesLike || tvType == TvType.TvSeries)
         val finalPoster = tmdb?.poster ?: poster
         val finalBackdrop = tmdb?.backdrop
         val finalPlot = plot?.takeIf { it.isNotBlank() } ?: tmdb?.overview
         val finalActors = actorList.ifEmpty {
             if (tmdb != null) tmdbCast(tmdb.id, tmdb.isTv) else emptyList()
         }
-        val trailerUrl = if (tmdb != null) tmdbTrailer(tmdb.id, tmdb.isTv) else null
-
-        // Rekomendasi: hanya dari MovieBox
-        val recs = apiRecommendations(subjectId, detailPath)
-            .ifEmpty { recsFromDetail(data, subject, detailPath) }
-
+        
         if (isSeriesLike) {
             val episodes = mutableListOf<Episode>()
 
@@ -587,31 +450,28 @@ class MovieBox : MainAPI() {
                 }
 
                 val tmdbEps = if (tmdb != null && tmdb.isTv) tmdbSeason(tmdb.id, seasonNo) else emptyMap()
-
+                
                 eps.forEach { ep ->
                     val t = tmdbEps[ep]
                     episodes.add(newEpisode("$mainUrl/moviesDetail/$detailPath?sid=$dubSubjectId&se=$seasonNo&ep=$ep") {
                         this.season = seasonNo
                         this.episode = ep
                         this.name = t?.name ?: "Episode $ep"
-                        this.posterUrl = t?.still ?: finalBackdrop ?: finalPoster
+                        this.posterUrl = t?.still
                         this.description = t?.overview
                         this.runTime = t?.runtime
                     })
                 }
             }
 
-            val seriesType = if (tvType == TvType.Anime) TvType.Anime else TvType.TvSeries
-            return newTvSeriesLoadResponse(title, url, seriesType, episodes) {
+            return newTvSeriesLoadResponse(title, url, tvType, episodes) {
                 this.posterUrl = finalPoster
                 this.backgroundPosterUrl = finalBackdrop
-                this.plot = finalPlot
                 this.tags = tags
                 this.year = year
                 this.score = Score.from10(imdbRating)
+                this.plot = finalPlot
                 this.actors = finalActors
-                this.recommendations = recs
-                addTrailer(trailerUrl)
             }
         }
 
@@ -620,15 +480,12 @@ class MovieBox : MainAPI() {
         val defaultEp = if ((toInt(firstSeason?.get("maxEp")) ?: 0) >= 1) 1 else 0
 
         return newMovieLoadResponse(title, url, tvType, "$mainUrl/movies/$detailPath?id=$subjectId&type=/movie/detail&detailSe=$defaultSe&detailEp=$defaultEp&lang=en") {
-            this.posterUrl = finalPoster
-            this.backgroundPosterUrl = finalBackdrop
-            this.plot = finalPlot
+            this.posterUrl = poster
             this.tags = tags
             this.year = year
             this.score = Score.from10(imdbRating)
+            this.plot = finalPlot
             this.actors = finalActors
-            this.recommendations = recs
-            addTrailer(trailerUrl)
         }
     }
 
