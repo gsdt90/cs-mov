@@ -241,39 +241,25 @@ open class MovieBox : MainAPI() {
     private suspend fun tmdbFind(title: String, year: Int?, isTv: Boolean): TmdbInfo? {
         if (tmdbKey.isBlank() || tmdbKey.startsWith("ISI_")) return null
         val q = cleanTitle(title)
+        if (q.length < 2) return null
         val cacheKey = "$isTv|$q|$year"
-        if (tmdbCache.containsKey(cacheKey)) return tmdbCache[cacheKey]
+        tmdbCache[cacheKey]?.let { return it }
 
+        val queries = listOf(q, stripSeriesWords(q)).filter { it.length >= 2 }.distinct()
         var info: TmdbInfo? = null
-        for (y in listOf(year, null).distinct()) {
-            try {
-                val params = mutableMapOf(
-                    "api_key" to tmdbKey,
-                    "query" to q,
-                    "language" to "id-ID"
+        search@ for (query in queries) {
+            for (y in listOf(year, null).distinct()) {
+                val picked = pickResult(tmdbSearchList(isTv, query, y), query, year) ?: continue
+                val id = toInt(picked["id"]) ?: continue
+                info = TmdbInfo(
+                    id,
+                    (picked["poster_path"] as? String)?.let { "$tmdbImg/w500$it" },
+                    (picked["backdrop_path"] as? String)?.let { "$tmdbImg/w1280$it" }
                 )
-                if (y != null) params[if (isTv) "first_air_date_year" else "year"] = y.toString()
-                val raw = app.get(
-                    "$tmdbApi/search/${if (isTv) "tv" else "movie"}",
-                    params = params
-                ).text
-                val first = (tryParseJson<Map<String, Any?>>(raw)?.get("results") as? List<*>)
-                    ?.firstOrNull() as? Map<*, *>
-                if (first != null) {
-                    val id = toInt(first["id"])
-                    if (id != null) {
-                        info = TmdbInfo(
-                            id,
-                            (first["poster_path"] as? String)?.let { "$tmdbImg/w500$it" },
-                            (first["backdrop_path"] as? String)?.let { "$tmdbImg/w1280$it" }
-                        )
-                        break
-                    }
-                }
-            } catch (_: Exception) {
+                break@search
             }
         }
-        tmdbCache[cacheKey] = info
+        info?.let { tmdbCache[cacheKey] = it }
         return info
     }
 
