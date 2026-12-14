@@ -449,6 +449,9 @@ open class MovieBox : MainAPI() {
         val imdbRating = subject["imdbRatingValue"]?.toString()?.toDoubleOrNull()
         val plot = subject["description"]?.toString()
         val poster = (subject["cover"] as? Map<*, *>)?.get("url")?.toString()
+        // gambar lebar dari MovieBox kalau tersedia (nama field masih dugaan)
+        val stillsUrl = (subject["stills"] as? Map<*, *>)?.get("url")?.toString()
+            ?.takeIf { it.startsWith("http") }
         val tags = subject["genre"]?.toString()?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() }.orEmpty()
         val year = subject["releaseDate"]?.toString()?.take(4)?.toIntOrNull()
         val dubs = (subject["dubs"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
@@ -465,8 +468,9 @@ open class MovieBox : MainAPI() {
         // TMDB: poster, backdrop, data episode (cadangan: gambar MovieBox)
         val tmdb = tmdbFind(title, year, isSeriesLike)
         val finalPoster = tmdb?.poster ?: poster
-        val finalBackdrop = tmdb?.backdrop
-
+        val finalBackdrop = tmdb?.backdrop ?: stillsUrl
+        val episodeFallback = finalBackdrop ?: finalPoster
+        
         // trailer dari TMDB, rekomendasi dari MovieBox
         val trailerUrl = if (tmdb != null) tmdbTrailer(tmdb.id, isSeriesLike) else null
         val recs = apiRecommendations(subjectId, detailPath)
@@ -498,7 +502,7 @@ open class MovieBox : MainAPI() {
                         this.season = seasonNo
                         this.episode = ep
                         this.name = t?.name ?: "Episode $ep" 
-                        this.posterUrl = t?.still
+                        this.posterUrl = t?.still ?: episodeFallback
                         this.description = t?.overview
                         this.runTime = t?.runtime
                     })
