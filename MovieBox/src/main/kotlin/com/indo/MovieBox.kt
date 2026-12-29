@@ -14,7 +14,7 @@ class MovieBox : MainAPI() {
     private val apiBase = "https://h5-api.aoneroom.com"
     private val playApiBase = "https://h5.aoneroom.com"
 
-    override var name = "MovieBox"
+    override var name = "BoxMovie"
     override val hasMainPage = true
     override var lang = "id"
     override val hasDownloadSupport = true
