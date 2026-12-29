@@ -11,7 +11,8 @@ import java.security.MessageDigest
 
 open class MovieBox : MainAPI() {
     override var mainUrl = "https://themoviebox.org"
-    private val apiBase = "https://h5-api.aoneroom.com"
+    // private val apiBase = "https://h5-api.aoneroom.com"
+    private val apiBase = "https://moviesstreaming.site"
 
     override var name = "BoxMovie"
     override val hasMainPage = true
