@@ -11,8 +11,8 @@ import java.security.MessageDigest
 
 open class MovieBox : MainAPI() {
     override var mainUrl = "https://themoviebox.org"
-    // private val apiBase = "https://h5-api.aoneroom.com"
-    private val apiBase = "https://moviesstreaming.site"
+    private val apiBase = "https://h5-api.aoneroom.com"
+    private val playApiBase = "https://h5.aoneroom.com"
 
     override var name = "BoxMovie"
     override val hasMainPage = true
@@ -592,6 +592,17 @@ open class MovieBox : MainAPI() {
                 tryConfigs.add(Pair("0", "0"))
             }
 
+            for (dub in allDubs) {
+            val dubId = dub["subjectId"]?.toString() ?: continue
+            val dubName = dub["lanName"]?.toString() ?: "Unknown"
+
+            val tryConfigs = mutableListOf(Pair(se, ep))
+            if (se == "0" && ep == "0") {
+                tryConfigs.add(Pair("1", "1"))
+            } else {
+                tryConfigs.add(Pair("0", "0"))
+            }
+
             for ((curSe, curEp) in tryConfigs) {
                 val spaReferer = "https://123movienow.cc/spa/videoPlayPage/movies/$detailPath?id=$dubId&type=/movie/detail&detailSe=$curSe&detailEp=$curEp&lang=en"
                 val headers = mapOf(
@@ -602,10 +613,14 @@ open class MovieBox : MainAPI() {
                     "Referer" to spaReferer
                 )
 
-                val playRaw = app.get(
-                    "$apiBase/wefeed-h5api-bff/subject/play?subjectId=$dubId&se=$curSe&ep=$curEp&detailPath=$detailPath&streamSignType=0",
-                    headers = headers
-                ).text
+                val playRaw = try {
+                    app.get(
+                        "$playApiBase/wefeed-h5-bff/web/subject/play?subjectId=$dubId&se=$curSe&ep=$curEp&detail_path=$detailPath",
+                        headers = headers
+                    ).text
+                } catch (_: Exception) {
+                    continue
+                }
 
                 val playRoot = tryParseJson<Map<String, Any?>>(playRaw) ?: continue
                 val playData = playRoot["data"] as? Map<*, *> ?: continue
@@ -618,10 +633,10 @@ open class MovieBox : MainAPI() {
                 val all = streams + hls + dash
                 if (all.isEmpty()) continue
 
+                var dubFound = false
                 all.forEach { item ->
                     val u = item["url"]?.toString()?.takeIf { it.startsWith("http") } ?: return@forEach
                     val res = item["resolutions"]?.toString()
-                    val streamId = item["id"]?.toString()?.takeIf { it.isNotBlank() }
 
                     val label = if (dubs.isNotEmpty()) "$dubName ${res ?: "Auto"}" else "${res ?: "Auto"}"
 
@@ -638,10 +653,14 @@ open class MovieBox : MainAPI() {
                         this.referer = "https://123movienow.cc/"
                     })
                     found = true
+                    dubFound = true
+                }
 
-                    if (streamId != null) {
+                val captionStreamId = all.firstNotNullOfOrNull { it["id"]?.toString()?.takeIf { id -> id.isNotBlank() } }
+                if (dubFound && captionStreamId != null) {
+                    try {
                         val capRaw = app.get(
-                            "$apiBase/wefeed-h5api-bff/subject/caption?format=MP4&id=$streamId&subjectId=$dubId&detailPath=$detailPath",
+                            "$playApiBase/wefeed-h5-bff/web/subject/caption?format=MP4&id=$captionStreamId&subjectId=$dubId&detail_path=$detailPath",
                             headers = headers
                         ).text
                         val capRoot = tryParseJson<Map<String, Any?>>(capRaw)
@@ -651,14 +670,16 @@ open class MovieBox : MainAPI() {
                             val capMap = cap as? Map<*, *> ?: return@forEach
                             val capUrl = capMap["url"]?.toString()?.takeIf { it.isNotBlank() } ?: return@forEach
                             val capLang = capMap["lanName"]?.toString() ?: capMap["lan"]?.toString() ?: "Unknown"
-                            subtitleCallback(SubtitleFile(capLang, capUrl))
+                            if (seenSubs.add(capUrl)) {
+                                subtitleCallback(SubtitleFile(capLang, capUrl))
+                            }
                         }
-                    }
+                    } catch (_: Exception) {}
                 }
 
-                if (found) break
+                if (dubFound) break
             }
-        }
+            }
 
         return found
     }
